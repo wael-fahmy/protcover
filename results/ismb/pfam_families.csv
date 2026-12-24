@@ -1,0 +1,4 @@
+definition,n_families,n_singleton_families,max_family_size,share_largest,n_families_ge10_proteins,variants_per_family_median,variants_per_family_max,function_based_definition,n_proteins_with_domain
+fam_mm030,2081,1805,10,0.0039603960396039604,1,13.0,1569,fam_pfam_arch,2467
+fam_pfam_any,353,273,1936,0.7667326732673267,6,12.0,51572,fam_pfam_arch,2467
+fam_pfam_arch,1328,967,51,0.0201980198019802,26,17.0,1930,fam_pfam_arch,2467
