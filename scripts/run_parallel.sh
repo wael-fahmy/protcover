@@ -5,7 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TAG="$1"; shift
-PYTHON="${PYTHON:-.venv/Scripts/python.exe}"
+if [[ -z "${PYTHON:-}" ]]; then  # Windows venv, then Unix venv, then PATH
+  if [[ -x .venv/Scripts/python.exe ]]; then PYTHON=.venv/Scripts/python.exe
+  elif [[ -x .venv/bin/python ]]; then PYTHON=.venv/bin/python
+  else PYTHON=python; fi
+fi
 JOBS="${JOBS:-5}"
 SEEDS="${SEEDS:-0 1 2 3 4 5 6 7 8 9}"
 mkdir -p "results/raw/${TAG}"

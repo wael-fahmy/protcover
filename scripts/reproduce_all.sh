@@ -79,8 +79,28 @@ $PYTHON scripts/analyze_size_effect.py --tag main
 $PYTHON scripts/base_model_diagnostics.py
 $PYTHON scripts/run_synthetic.py
 
+# Comparisons added after the RECOMB 2027 reviews (declared in configs/default.yaml, experiment.ismb).
+# Protein-level calibration units, then ablations of the default method.
+bash scripts/run_parallel.sh ismb_protein --scenarios S1 S2 S3 S4 --ismb-only protein
+bash scripts/run_parallel.sh ismb_ablate --scenarios S1 S2 S3 S4 --ismb-only descriptors clip estimators
+# Second embedding model (ProtT5-XL-U50). data/prot_t5_xl_u50_meanpool.npz is committed; refresh with
+#   $PYTHON scripts/embed_prott5.py   (needs requirements-embed.txt; about 6 h on 8 CPU threads)
+bash scripts/run_parallel.sh ismb_embed --scenarios S1 S2 S3 S4 --ismb-only embedding
+$PYTHON scripts/ismb_summarize.py --tags ismb_protein ismb_ablate ismb_embed   # stops unless the unchanged methods match the main run
+# Function-based families from Pfam clans. data/pfam_domains.tsv and data/pfam_clans.tsv are committed; refresh with
+#   $PYTHON scripts/fetch_pfam.py
+$PYTHON scripts/build_pfam_families.py
+bash scripts/run_parallel.sh sens_pfam_arch --scenarios S1 S2 S3 S4 --family-def fam_pfam_arch --no-ablations
+bash scripts/run_parallel.sh sens_pfam_any --scenarios S1 S2 S3 S4 --family-def fam_pfam_any --no-ablations
+for tag in sens_pfam_arch sens_pfam_any; do
+  $PYTHON scripts/summarize.py --tag "$tag" --skip-support
+done
+
 # Figures, tables, citation check, paper.
 $PYTHON scripts/make_figures.py --tag main
 $PYTHON scripts/make_tables.py --tag main
 $PYTHON scripts/verify_citations.py
 ( cd paper && latexmk -pdf -interaction=nonstopmode main.tex )
+# Figures, numbers and tables of the comparisons added after the reviews (written to paper/ismb/).
+$PYTHON scripts/ismb_figures.py
+$PYTHON scripts/ismb_macros.py

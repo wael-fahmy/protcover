@@ -74,6 +74,69 @@ experiment:
   # S4s, declared at the same time: S4 with whole regions only (a region that would
   # overfill the test set is skipped instead of split).
   review: {frac_cal_fit: [0.2, 0.5]}
+  # Declared on 2026-12-22, after the RECOMB 2027 reviews and before any run of them
+  # (scripts/run_experiments.py --ismb-only GROUP...; protcover/pipeline.py ismb_methods).
+  # Class-conditional versions at alpha 0.1 on S1 to S4, ten seeds, the main run's splits.
+  # They are comparisons and ablations: every cell is reported and the default method
+  # (conditional calibration on {1, logistic ratio of the main descriptors, clip 20}) does
+  # not change whatever they show.
+  #   protein      the protein instead of the family as the calibration unit of HCP,
+  #                ProtCOVER-W and ProtCOVER; same family-disjoint splits, same ratios, same
+  #                family-weighted metrics. Reported for all test families (primary: the two
+  #                units weight the calibration families differently, so the threshold moves
+  #                for every test family) and, as a secondary cut, for the test families with
+  #                two or more proteins. (Wording corrected on 2026-12-22 before any result
+  #                was used: an earlier line called the second group the only one affected.)
+  #   descriptors  ProtCOVER with the ratio fitted on one descriptor group (sequence
+  #                similarity, alignment depth, embedding distance), on the three groups
+  #                without length, on the main set without one group, and with predictor
+  #                score summaries; ProtCOVER-D conditioned on one group and on all but one.
+  #   clip         ProtCOVER with the clipping levels of clip_ablation.
+  #   estimators   ProtCOVER and ProtCOVER-W with other ratio estimators, settings fixed in
+  #                protcover/density_ratio.py: gbm (gradient-boosted trees as the membership
+  #                classifier: depth 3, 200 iterations, learning rate 0.05, at least 20
+  #                samples per leaf, L2 penalty 1) and ulsif (least-squares importance
+  #                fitting with 100 Gaussian kernels; width in {0.5, 1, 2, 4} times the
+  #                median distance and penalty in {0.001, 0.01, 0.1, 1}, chosen by five-fold
+  #                cross-validation of its own label-free objective).
+  #   embedding    ProtCOVER and ProtCOVER-D with the embedding distance of a second embedding
+  #                model (alt_embeddings); the S4 regions keep the first model, so the splits
+  #                do not change. The second model is not chosen yet (2026-12-22): the path
+  #                below is a placeholder, and the model is written here before its run.
+  #                Chosen on 2026-12-24, before any embedding was computed: ProtT5-XL-U50
+  #                (Hugging Face Rostlab/prot_t5_xl_half_uniref50-enc, encoder only, weights cast
+  #                to single precision on CPU), a model of another family than ESM2. One pass
+  #                over the whole sequence (rare residues U, Z, O, B mapped to X), last hidden
+  #                layer, mean over residues (scripts/embed_prott5.py). The embedding distance is
+  #                the cosine distance to the nearest training protein, as for the first model.
+  #                Added on 2026-12-24, AFTER the descriptor ablations were read and before any
+  #                run with the second model: ProtCOVER with the embedding distance alone, for the
+  #                first and for the second model (C_ratio[emb] and C_ratio[emb2only]). Reason: the
+  #                ablations showed that the full descriptor set does as well without any embedding
+  #                distance (0.001 against 0.001), so the two cells declared on 2026-12-22 can only
+  #                tie, and the embedding-only cells are where the two models can differ. All four
+  #                cells are reported whatever they show.
+  ismb:
+    estimators: [gbm, ulsif]
+    alt_embeddings: data/prot_t5_xl_u50_meanpool.npz
+    # Function-based families, declared on 2026-12-23, before the grouping was built and before any
+    # method was run on it (scripts/fetch_pfam.py, scripts/build_pfam_families.py).
+    # Source: the Pfam domains listed in each protein's UniProtKB entry (data/uniprot_map.tsv) and the
+    # Pfam clan of each domain; a domain without a clan counts as a clan of its own.
+    #   fam_pfam_any   two proteins are linked when they share at least one clan, or when they are in
+    #                  the same default sequence cluster (fam_mm030), so a function-based family never
+    #                  splits a sequence family; families are the connected components.
+    #   fam_pfam_arch  two proteins are linked when they have the same set of clans (order and copy
+    #                  number ignored), or when they are in the same default sequence cluster.
+    # A protein without a UniProt entry or without a Pfam domain is linked only through its sequence
+    # cluster. Rule for multi-domain proteins, decided before looking at any size: fam_pfam_any is the
+    # function-based definition unless its largest family holds more than max_share of the proteins
+    # (multi-domain proteins then chain unrelated families together, as in fam_remote); in that case
+    # fam_pfam_arch is the function-based definition and fam_pfam_any is reported as a second leakage
+    # stress test. The check uses family sizes only, no labels and no scores. Both definitions get the
+    # sensitivity run of the three earlier ones (S1 to S4, ten seeds, --no-ablations), and both are
+    # reported whatever they show.
+    pfam: {max_share: 0.10}
   # ProtCOVER (ii): density ratios fitted on a held-out part of the calibration
   # families, cross-fitted over test folds, rescaled to mean 1 over the fitting
   # calibration families, clipped.

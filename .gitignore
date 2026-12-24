@@ -19,3 +19,13 @@ paper/*.out
 paper/*.synctex.gz
 paper/*.log
 paper/build.log
+
+# ISMB version: LaTeX build products and the scratch port used to measure the page count
+paper/ismb/*.aux
+paper/ismb/*.bbl
+paper/ismb/*.blg
+paper/ismb/*.fdb_latexmk
+paper/ismb/*.fls
+paper/ismb/*.out
+paper/ismb/*.synctex.gz
+paper/ismb/port_check/

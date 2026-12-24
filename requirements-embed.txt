@@ -1,2 +1,6 @@
 torch==2.15.0
 fair-esm==2.0.0
+# Second embedding model (scripts/embed_prott5.py); protobuf is needed to read its SentencePiece vocabulary
+transformers==5.27.1
+sentencepiece==0.2.3
+protobuf==7.37.1

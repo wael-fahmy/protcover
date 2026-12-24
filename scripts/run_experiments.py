@@ -30,7 +30,7 @@ from protcover.density_ratio import ess
 from protcover.descriptors import emb_dist_to_ref, embedding_regions, family_descriptors, load_embeddings, support_z
 from protcover.families import max_identity, orphan_flags
 from protcover.metrics import evaluate, per_family_counts, random_risk_coverage, risk_coverage
-from protcover.pipeline import MSA_COLS, RISK_GRID, Split, risk_scores, run_methods, tune_gate
+from protcover.pipeline import ISMB_GROUPS, MSA_COLS, RISK_GRID, Split, risk_scores, run_methods, tune_gate
 from protcover.splits import (draw_train, orphan_split, region_split, shifted_cal_test, split_sizes,
                               strict_region_split)
 
@@ -48,8 +48,14 @@ def load_context(cfg, fam_col):
     hom = cfg["families"]["homology"]
     hits = pd.read_parquet(processed_dir(cfg) / "homology.parquet")
     emb = load_embeddings(ROOT / cfg["experiment"]["embeddings"])
+    # Second embedding model (the "embedding" group of --ismb-only); None when the file is absent.
+    alt = ROOT / cfg["experiment"].get("ismb", {}).get("alt_embeddings", "")
+    emb_alt = load_embeddings(alt) if alt.is_file() else None
+    # Protein codes: the calibration unit of the protein-level baseline (--ismb-only protein).
+    vprot = np.unique(variants["protein_id"].to_numpy(), return_inverse=True)[1]
     return SimpleNamespace(
         cfg=cfg, variants=variants, proteins=proteins, fam=fam, fam_col=fam_col, family_names=names,
+        emb_alt=emb_alt, vprot=vprot,
         families=np.sort(fam[fam_col].unique()), preds=predictor_names(cfg),
         orphan=orphan_flags(fam, fam_col, hits, hom["evalue"], hom["min_id"]),
         emb=emb, region=embedding_regions(emb, fam, fam_col, **cfg["experiment"]["s4"]),
@@ -85,8 +91,14 @@ def split_descriptors(ctx, train, tag):
     """Family descriptors with support measured relative to `train` families."""
     in_train = ctx.fam[ctx.fam_col].isin(train)
     ed = emb_dist_to_ref(ctx.emb, ctx.fam.loc[~in_train, "protein_id"], ctx.fam.loc[in_train, "protein_id"])
-    return family_descriptors(ctx.variants, ctx.proteins, ctx.fam, ctx.fam_col, ctx.preds,
+    desc = family_descriptors(ctx.variants, ctx.proteins, ctx.fam, ctx.fam_col, ctx.preds,
                               cached_max_id(ctx, train, tag), ed)
+    if ctx.emb_alt is not None:
+        # Same definition as emb_dist_to_train (minimum over the family's proteins), second model.
+        ea = emb_dist_to_ref(ctx.emb_alt, ctx.fam.loc[~in_train, "protein_id"], ctx.fam.loc[in_train, "protein_id"])
+        ea = ea.merge(ctx.fam[["protein_id", ctx.fam_col]], on="protein_id")
+        desc["emb_dist_to_train_alt"] = ea.groupby(ctx.fam_col)["emb_dist_to_train"].min()
+    return desc
 
 
 def make_splits(ctx, scenarios, seed):
@@ -183,6 +195,9 @@ def main():
                          "the conditional features, the GWCP bins and the gate")
     ap.add_argument("--review-only", action="store_true",
                     help="only the comparisons added after the second external review (pipeline.review_methods)")
+    ap.add_argument("--ismb-only", nargs="+", choices=ISMB_GROUPS, default=None, metavar="GROUP",
+                    help="only the comparisons added after the RECOMB 2027 reviews (pipeline.ismb_methods), in the "
+                         "given groups: " + ", ".join(ISMB_GROUPS))
     ap.add_argument("--tag", default="main")
     args = ap.parse_args()
     cfg = load_config(args.config)
@@ -191,6 +206,8 @@ def main():
         # Deployment-realistic (primary): raw score only, no variant-count descriptor.
         ex["realistic"], ex["drop_descriptors"] = True, ["log_n_variants"]
     ex["review_only"] = args.review_only
+    ex["ismb_only"] = args.ismb_only
+    light = args.review_only or bool(args.ismb_only)  # no gate tuning and no risk-coverage curves
     if args.no_msa:
         ex["no_msa"] = True
         ex["drop_descriptors"] = list(ex.get("drop_descriptors", [])) + list(MSA_COLS)
@@ -207,7 +224,7 @@ def main():
         rows, pf_rows, rc_rows, split_rows, tune_rows, param_rows = [], [], [], [], [], []
         fits, tuned = {}, {}
         for scen, beta, train, cal, test, desc, tag in make_splits(ctx, args.scenarios, seed):
-            if args.review_only:
+            if light:
                 tuned.setdefault(tag, {(pred, alpha): None for pred in ctx.preds for alpha in ex["alphas"]})
             elif tag not in tuned:
                 tuned[tag], tab = inner_tuning(ctx, train, seed, tag)
@@ -238,16 +255,16 @@ def main():
                 for alpha in ex["alphas"]:
                     rng = np.random.default_rng([seed, SCENARIO_CODE[scen], b100, int(alpha * 1000), ctx.preds.index(pred)])
                     results = run_methods(split, a, label, vfam, alpha, ex, tuned[tag][(pred, alpha)], pred, rng,
-                                          ablations=not args.no_ablations)
+                                          ablations=not args.no_ablations, vprot=ctx.vprot)
                     ids = {"scenario": scen, "beta": beta, "seed": seed, "predictor": pred, "alpha": alpha}
                     for name, cc, sets, ab in results:
                         m = evaluate(sets, label[te], vfam[te], alpha, ex["min_family_variants"], ab)
                         rows.append({**ids, "method": name, "cc": cc, **m})
-                        if "[" not in name or args.review_only:
+                        if "[" not in name or light:
                             pf = per_family_counts(sets, label[te], vfam[te]).reset_index()
                             pf["family"] = ctx.family_names[pf["family"].to_numpy()]
                             pf_rows.append(pf.assign(**ids, method=name, cc=cc))
-                        if name == "P_w":
+                        if name == "P_w" and not light:
                             scale = tuned[tag][(pred, alpha)][("P_full", cc)][2]
                             curves = {sname: risk_coverage(sets, label[te], vfam[te], s, RISK_GRID)
                                       for sname, s in risk_scores(split, ex, scale).items()}

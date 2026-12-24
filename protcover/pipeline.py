@@ -40,6 +40,16 @@ DESCRIPTOR_SETS = {
     "support": ["max_id_to_train", "log_neff", "log_neff_L", "emb_dist_to_train"],
     "main": ["max_id_to_train", "log_neff", "log_neff_L", "emb_dist_to_train", "log_length", "log_n_variants"],
 }
+# Ablations added after the RECOMB 2027 reviews (ismb_methods): the main set without one descriptor
+# group, and the main set with the embedding distance of a second embedding model.
+DESCRIPTOR_SETS.update({
+    "main-seq": [c for c in DESCRIPTOR_SETS["main"] if c not in DESCRIPTOR_SETS["seq"]],
+    "main-depth": [c for c in DESCRIPTOR_SETS["main"] if c not in DESCRIPTOR_SETS["depth"]],
+    "main-emb": [c for c in DESCRIPTOR_SETS["main"] if c not in DESCRIPTOR_SETS["emb"]],
+    "main[emb2]": [c + "_alt" if c == "emb_dist_to_train" else c for c in DESCRIPTOR_SETS["main"]],
+    # The second model's embedding distance alone (added on 2026-12-24, see configs/default.yaml).
+    "emb[emb2]": ["emb_dist_to_train_alt"],
+})
 SCORES_SET = "main+scores"
 # Descriptors that need a multiple sequence alignment; alignment-free runs (ex["no_msa"]) drop them
 # everywhere: density ratio, conditional features, GWCP bins and gate.
@@ -91,25 +101,28 @@ class Split:
         self.bin = pd.Series(3 * id_bin + neff_bin, index=both.index)
         self.q = np.bincount(self.bin.loc[self.test], minlength=9) / len(self.test)
 
-    def weights(self, dset, clip, pred=None, seed=0):
+    def weights(self, dset, clip, pred=None, seed=0, estimator="logistic"):
         """Cached cross-fitted weights: (w_cal (n_folds x n_conf), w_test (n_test,))."""
-        key = (dset, clip, pred if dset == SCORES_SET else None)
+        key = (dset, clip, pred if dset == SCORES_SET else None, estimator)
         if key not in self._weights:
             cols = [c for c in descriptor_columns(dset, pred) if c not in self.drop]
             x = self.desc[cols]
             self._weights[key] = cross_fit_weights(x.loc[self.cal_fit].to_numpy(), x.loc[self.cal_conf].to_numpy(),
-                                                   x.loc[self.test].to_numpy(), self.fold, clip, seed)
+                                                   x.loc[self.test].to_numpy(), self.fold, clip, seed, estimator)
         return self._weights[key]
 
     def test_mass(self, w_cal, w_test):
         return pd.Series(test_mass(w_cal.sum(1)[self.fold], w_test), index=self.test)
 
 
-def weighted_hcp(split, a, label, vfam, alpha, cc, w_cal, w_test, scheme="family"):
+def weighted_hcp(split, a, label, vfam, alpha, cc, w_cal, w_test, scheme="family", unit=None):
     """ProtCOVER (ii): family-level weighted conformal sets for all test variants.
 
     scheme="variant" keeps the weights but drops family-level calibration
     (every calibration variant carries its family's weight); an ablation.
+    unit: optional calibration unit of each variant in place of its family (the protein-level
+    baseline passes protein codes): each unit then has total base weight one, while the split,
+    the density ratio and its weights stay those of the variant's family.
     """
     ci, ti = np.isin(vfam, split.cal_conf), np.isin(vfam, split.test)
     cal_code = np.searchsorted(split.cal_conf, vfam[ci])
@@ -117,9 +130,10 @@ def weighted_hcp(split, a, label, vfam, alpha, cc, w_cal, w_test, scheme="family
     a_test = a[ti]
     out = np.zeros(a_test.shape, bool)
     a_cal = a[ci, label[ci]]
+    group = (vfam if unit is None else unit)[ci]
     for j in range(split.n_folds):
         sel = split.fold[test_code] == j
-        out[sel] = conformal_sets(a_cal, label[ci], vfam[ci], a_test[sel], alpha, scheme, cc,
+        out[sel] = conformal_sets(a_cal, label[ci], group, a_test[sel], alpha, scheme, cc,
                                   w_cal=w_cal[j][cal_code], w_test=w_test[test_code[sel]])
     return out
 
@@ -160,10 +174,10 @@ def one_per_family(vfam, label, rng):
 
 
 def conditional_programs(split, a, label, vfam, cc, cols=None, w_cal=None, w_test=None, quad=False, sub=None,
-                         feat=None):
+                         feat=None, unit=None):
     """The programs of family_conditional (see there for the arguments). Yields, per program,
-    (test-family indices, their features, class y or None, calibration scores, their families,
-    their features)."""
+    (test-family indices, their features, class y or None, calibration scores, their families
+    (their units, if `unit` is given), their features)."""
     z = lambda fams: np.empty((len(fams), 0))
     if feat is not None:
         z = lambda fams: feat.loc[fams].to_numpy(float)
@@ -190,15 +204,16 @@ def conditional_programs(split, a, label, vfam, cc, cols=None, w_cal=None, w_tes
         f_cal, y_cal = vfam[ci], label[ci]
         a_cal = a[ci, y_cal]
         phi_cal = phi_fam[np.searchsorted(cal_fams, f_cal)]
+        g_cal = f_cal if unit is None else unit[ci]
         for y in ([None] if not cc else [0, 1]):
             k = np.ones(len(a_cal), bool) if y is None else (y_cal == y)
             if sub is not None:
                 k &= sub[y][ci]
-            yield test_idx, phi_test, y, a_cal[k], f_cal[k], phi_cal[k]
+            yield test_idx, phi_test, y, a_cal[k], g_cal[k], phi_cal[k]
 
 
 def family_conditional(split, a, label, vfam, alpha, cc, cols=None, w_cal=None, w_test=None, quad=False, sub=None,
-                       feat=None):
+                       feat=None, unit=None):
     """Family-level conditional calibration sets for all test variants (protcover/conditional.py).
 
     With `cols` alone, the feature class is an intercept plus those descriptors (standardized on the
@@ -208,6 +223,8 @@ def family_conditional(split, a, label, vfam, alpha, cc, cols=None, w_cal=None, 
     the standardized `cols` if given: for queries in fold j, the calibration families are
     split.cal_conf with the fold-j ratio as feature. `sub` (from one_per_family) keeps one calibration
     score per family, which is conditional calibration of Gibbs et al. applied to one variant per family.
+    `unit` (one code per variant, nested in families) replaces the family as the calibration unit:
+    each unit has total weight one and carries its family's features (the protein-level baseline).
     Returns (sets, abstain): abstain marks variants of families whose program is unbounded for every
     label, so their set is {0, 1} by construction.
     """
@@ -215,7 +232,7 @@ def family_conditional(split, a, label, vfam, alpha, cc, cols=None, w_cal=None, 
     test_code = np.searchsorted(split.test, vfam[te])
     thr = np.full((len(split.test), 2), np.nan)
     for test_idx, phi_test, y, a_k, f_k, phi_k in conditional_programs(split, a, label, vfam, cc, cols, w_cal, w_test,
-                                                                       quad, sub, feat):
+                                                                       quad, sub, feat, unit):
         lp = FamilyQuantileLP(a_k, f_k, phi_k, alpha)
         q = np.array([lp.threshold(phi_test[i]) for i in range(len(test_idx))])
         for yy in ((0, 1) if y is None else (y,)):
@@ -260,10 +277,92 @@ def review_methods(split, a, label, vfam, alpha, ex, rng):
     return out
 
 
-def run_methods(split, a, label, vfam, alpha, ex, gate_params, pred, rng, ablations=True):
+ISMB_GROUPS = ("protein", "descriptors", "clip", "estimators", "embedding")
+
+
+def ismb_methods(split, a, label, vfam, vprot, alpha, ex, pred):
+    """Comparisons added after the RECOMB 2027 reviews (class-conditional, alpha 0.1 only), in the
+    groups of ex["ismb_only"]; declared in configs/default.yaml (experiment.ismb) before their first run.
+
+      protein      the protein, not the family, as the calibration unit of HCP, ProtCOVER-W and
+                   ProtCOVER (same family-disjoint splits, ratios and family-weighted metrics)
+      descriptors  ProtCOVER (C_ratio) with the ratio fitted on one descriptor group, on the main set
+                   without one group, and with predictor score summaries; ProtCOVER-D (C_supp)
+                   conditioned on one group and on all but one
+      clip         ProtCOVER with other clipping levels of the ratio
+      estimators   ProtCOVER and ProtCOVER-W with other density-ratio estimators
+      embedding    ProtCOVER and ProtCOVER-D with the embedding distance of a second embedding model,
+                   and ProtCOVER with the embedding distance alone, for each of the two models
+    Unchanged reference rows (B3_pool, P_w, C_ratio, C_supp) are included so every run can be read
+    on its own and checked against the main run."""
+    if not np.isclose(alpha, 0.1):
+        return []
+    groups, out, done = ex["ismb_only"], [], set()
+    clip, cond = ex["clip"], ex["conditional"]["primary"]
+    w_cal, w_test = split.weights("main", clip)
+
+    def add(name, sets, abstain=None):
+        if name not in done:
+            done.add(name)
+            out.append((name, True, sets, abstain))
+
+    def ratio(name, dset=None, clip_=clip, estimator="logistic", unit=None, weighting=False):
+        wc, wt = split.weights(dset or "main", clip_, pred, estimator=estimator)
+        if weighting:
+            add(f"P_w[{name}]", weighted_hcp(split, a, label, vfam, alpha, True, wc, wt, unit=unit))
+        add(f"C_ratio[{name}]", *family_conditional(split, a, label, vfam, alpha, True, w_cal=wc, w_test=wt, unit=unit))
+
+    def reference(supp=False):
+        add("C_ratio", *family_conditional(split, a, label, vfam, alpha, True, w_cal=w_cal, w_test=w_test))
+        if supp:
+            add("C_supp", *family_conditional(split, a, label, vfam, alpha, True, cols=cond))
+
+    if "protein" in groups:
+        cal, te = np.isin(vfam, split.cal), np.isin(vfam, split.test)
+        a_c, y_c = a[cal, label[cal]], label[cal]
+        add("B3_pool", conformal_sets(a_c, y_c, vfam[cal], a[te], alpha, "family", True))
+        add("B3_pool[protein]", conformal_sets(a_c, y_c, vprot[cal], a[te], alpha, "family", True))
+        add("P_w", weighted_hcp(split, a, label, vfam, alpha, True, w_cal, w_test))
+        reference()
+        ratio("protein", unit=vprot, weighting=True)
+    if "descriptors" in groups:
+        reference(supp=True)
+        for dset in ["seq", "depth", "emb", "support", "main-seq", "main-depth", "main-emb", SCORES_SET]:
+            ratio(dset, dset)
+        for g in ["seq", "depth", "emb"]:
+            add(f"C_supp[{g}]", *family_conditional(split, a, label, vfam, alpha, True,
+                                                    cols=[c for c in cond if c in DESCRIPTOR_SETS[g]]))
+            add(f"C_supp[-{g}]", *family_conditional(split, a, label, vfam, alpha, True,
+                                                     cols=[c for c in cond if c not in DESCRIPTOR_SETS[g]]))
+    if "clip" in groups:
+        reference()
+        for c in ex["clip_ablation"]:
+            ratio("noclip" if c is None else f"clip{c:g}", clip_=c)
+    if "estimators" in groups:
+        add("P_w", weighted_hcp(split, a, label, vfam, alpha, True, w_cal, w_test))
+        reference()
+        for est in ex["ismb"]["estimators"]:
+            ratio(est, estimator=est, weighting=True)
+    if "embedding" in groups:
+        if "emb_dist_to_train_alt" not in split.desc:
+            raise ValueError("the embedding group needs the file named by experiment.ismb.alt_embeddings")
+        reference(supp=True)
+        ratio("emb2", "main[emb2]")
+        # Embedding distance alone, first and second model: the only cells where the two models can differ
+        # visibly, because the full descriptor set does as well without any embedding distance.
+        ratio("emb", "emb")
+        ratio("emb2only", "emb[emb2]")
+        add("C_supp[emb2]", *family_conditional(split, a, label, vfam, alpha, True,
+                                                cols=[c + "_alt" if c == "emb_dist_to_train" else c for c in cond]))
+    return out
+
+
+def run_methods(split, a, label, vfam, alpha, ex, gate_params, pred, rng, ablations=True, vprot=None):
     """Returns a list of (method, cc, sets, abstain-per-test-variant or None)."""
     if ex.get("review_only"):
         return review_methods(split, a, label, vfam, alpha, ex, rng)
+    if ex.get("ismb_only"):
+        return ismb_methods(split, a, label, vfam, vprot, alpha, ex, pred)
     cal, te = np.isin(vfam, split.cal), np.isin(vfam, split.test)
     tf = np.searchsorted(split.test, vfam[te])
     a_c, y_c, f_c = a[cal, label[cal]], label[cal], vfam[cal]
