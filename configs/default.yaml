@@ -137,6 +137,72 @@ experiment:
     # sensitivity run of the three earlier ones (S1 to S4, ten seeds, --no-ablations), and both are
     # reported whatever they show.
     pfam: {max_share: 0.10}
+    # Alignment depth from one pipeline for the benchmark proteins and the new proteins, declared on
+    # 2026-12-24 before any search was run (scripts/build_alignment_depth.py). The download of the
+    # database started the same day, before this entry was written; nothing had been run on it.
+    # Why: the benchmark's depth descriptors are the sums of ProteinGym's sequence weights, and those
+    # alignments come from four recipes (2,377 Invitae, 56 ColabFold, 53 EVE, 39 popEVE). The new
+    # proteins have no alignments. So both sides get a depth from the same search.
+    #   database   UniRef50, release 2026_04 of 2026-11-04 (41,243,524 clusters), file
+    #              uniref50.fasta.gz from ftp.uniprot.org. Its SHA-256 is written to the summary file
+    #              of the run (results/ismb/alignment_depth_summary.json).
+    #   program    MMseqs2 20-ae60e (Homebrew, Apple arm64). The family clustering of the benchmark
+    #              used 18-8cc5c on Windows; that clustering is not redone.
+    #   search     mmseqs search, queries against the database, with the values under "search" below:
+    #              three iterations (the second and third search with the profile of the hits so far),
+    #              default sensitivity 5.7, hits listed and taken into the profile at E <= 0.001, a hit
+    #              must cover at least half of the query (coverage mode 2), at most 20,000 hits per
+    #              query. Every other setting is the program's default. The memory limit and the
+    #              number of threads are set for this machine (24 GB); MMseqs2 then splits the database.
+    #              Changed on 2026-12-24, before any search: the memory limit is 20G, not 16G. With 16G
+    #              MMseqs2 cut the database into 65 parts and their index would have taken about 750 GB
+    #              of disk; with 20G it is 21 parts. The build with 16G was stopped and its files deleted.
+    #              The k-mer length stays the program's choice (7).
+    #   depth      n_hits = number of database sequences in the final result of a query. The new depth
+    #              is neff_u50 = n_hits (0 when there is no hit; the query is not added). It replaces
+    #              msa_neff, and neff_u50 / length replaces msa_neff_L, so the descriptors log_neff and
+    #              log_neff_L keep their formulas (protcover/descriptors.py). No sequence weights are
+    #              computed: ProteinGym's weights count sequences within 80% identity as one, and
+    #              UniRef50 clusters are built at 50% identity, so such weights would be 1 for almost
+    #              all hits. The share of queries that reach max_seqs is reported.
+    #              Found on 2026-12-24 after the full search, nothing changed: max_seqs limits each of the
+    #              three iterations, and the final result keeps the hits of all iterations, so n_hits can
+    #              pass 20,000 (largest 33,315). 736 of 14,750 queries have 20,000 hits or more (62
+    #              benchmark, 674 new); for them the count is a lower bound of the depth.
+    #   queries    all 2,525 benchmark proteins and the new proteins, in one query database. Preferred:
+    #              all 12,225 new proteins (all 8,579 new families), so that the populations of
+    #              docs/preregistration_unseen.md stay as they are. If the timing below shows that this
+    #              takes too long, a sample of the new families is used instead: n_sample families drawn
+    #              without replacement by numpy.random.default_rng(sample_seed) from the sorted family
+    #              names, all proteins of a drawn family included. n_sample is written here, with the
+    #              date, before the search of the new proteins starts (null = all families).
+    #              Written on 2026-12-24 after the timing runs and before the full search: n_sample stays
+    #              null, all new families are searched. The timing runs took 1,412 s (10 proteins) and
+    #              1,465 s (100 proteins), which gives about 3 hours for all 14,750 proteins. The search
+    #              settings are unchanged.
+    #   timing     before the full search: 10 benchmark proteins (7 Invitae, 1 ColabFold, 1 EVE, 1 popEVE,
+    #              drawn by numpy.random.default_rng(0) from the sorted protein ids of each source), then
+    #              100 benchmark proteins (those 10 and 90 more, same generator), to separate the fixed
+    #              cost of a run from the cost per protein. Only the run times are read. If the search
+    #              settings must change for time, they change here with the date, before the full search.
+    #   check      label-free and reported whatever it shows: Spearman rank correlation between neff_u50
+    #              and msa_neff, and between neff_u50 / length and msa_neff_L, on the 2,525 benchmark
+    #              proteins, overall and by alignment source.
+    # No label and no predictor score is read in any of these steps. The new-protein test is
+    # pre-registered: scoring it with these descriptors is a post hoc analysis, and it starts only after
+    # a dated public note in docs/ (written before the scoring, committed and pushed).
+    alignments:
+      database: {name: UniRef50, release: "2026_04", file: data/raw/uniref50/uniref50.fasta.gz}
+      mmseqs_version: 20-ae60e
+      search: {num_iterations: 3, sensitivity: 5.7, evalue: 1.0e-3, e_profile: 1.0e-3, min_query_cov: 0.5,
+               cov_mode: 2, max_seqs: 20000}
+      machine: {split_memory_limit: 20G, threads: 12}
+      sample_seed: 0
+      n_sample: null
+      timing: {n_first: 10, n_second: 100, seed: 0, first_by_source: {Invitae: 7, colabfold: 1, EVE: 1, popEVE: 1}}
+      work_dir: data/processed/alignments
+      output: data/alignment_depth_uniref50.tsv
+      summary: results/ismb/alignment_depth_summary.json
   # ProtCOVER (ii): density ratios fitted on a held-out part of the calibration
   # families, cross-fitted over test folds, rescaled to mean 1 over the fitting
   # calibration families, clipped.

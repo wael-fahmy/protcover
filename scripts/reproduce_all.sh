@@ -75,6 +75,17 @@ $PYTHON scripts/esm2_validity.py   # pre-registered check before the evaluation 
 $PYTHON scripts/run_unseen.py --predictor ESM2_150M --tag unseen_esm2
 $PYTHON scripts/summarize.py --tag unseen_esm2 --skip-support
 $PYTHON scripts/score_unseen.py --tag unseen_esm2 --predictor ESM2_150M
+# Post hoc (docs/posthoc_unseen_alignment_depth.md): the same evaluation with an alignment depth from one
+# search for benchmark and new proteins. data/alignment_depth_uniref50.tsv is committed; to rebuild it,
+# download uniref50.fasta.gz (release 2026_04) to data/raw/uniref50/ and run
+#   $PYTHON scripts/build_alignment_depth.py db && $PYTHON scripts/build_alignment_depth.py search \
+#     && $PYTHON scripts/build_alignment_depth.py depth      (about 300 GB of disk, 3 hours of search)
+$PYTHON scripts/run_unseen.py --depth u50 --tag unseen_u50
+$PYTHON scripts/summarize.py --tag unseen_u50 --skip-support
+$PYTHON scripts/score_unseen.py --tag unseen_u50
+$PYTHON scripts/run_unseen.py --depth u50 --predictor ESM2_150M --tag unseen_u50_esm2
+$PYTHON scripts/summarize.py --tag unseen_u50_esm2 --skip-support
+$PYTHON scripts/score_unseen.py --tag unseen_u50_esm2 --predictor ESM2_150M
 $PYTHON scripts/analyze_size_effect.py --tag main
 $PYTHON scripts/base_model_diagnostics.py
 $PYTHON scripts/run_synthetic.py

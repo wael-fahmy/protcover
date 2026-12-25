@@ -9,6 +9,11 @@ the ESM2 scores of scripts/score_esm2.py on the same variants
 (docs/preregistration_unseen_esm2.md); the base model uses the raw score only, and the
 descriptors are alignment-free (new proteins have no alignment depth).
 
+--depth u50 is a post hoc analysis (docs/posthoc_unseen_alignment_depth.md): the alignment depth
+of every protein, benchmark and new, is its number of UniRef50 hits from one MMseqs2 search
+(scripts/build_alignment_depth.py, data/alignment_depth_uniref50.tsv), and the full descriptor
+set of the benchmark runs is used. Everything else is as in the pre-registered evaluation.
+
 Writes, under results/raw/<tag>/seed<k>/, the same files as run_experiments.py (no risk-coverage
 curves), with scenario "U" (all test families), "Ustrict" (test families without any MMseqs2
 hit at E <= 1e-3 to a benchmark protein) and "Ulen" (exploratory: test families whose longest
@@ -20,6 +25,7 @@ labels randomly permuted, one seed, alpha 0.1; it prints only whether the run co
 
 Usage: python scripts/run_unseen.py --seeds 0 1 --tag unseen
        python scripts/run_unseen.py --predictor ESM2_150M --tag unseen_esm2
+       python scripts/run_unseen.py --depth u50 --tag unseen_u50
 """
 import argparse
 import sys
@@ -47,7 +53,7 @@ FAM_COL = "fam_unseen"
 PREDICTORS = ("ESM1b", "ESM2_150M")
 
 
-def load_unseen_context(cfg, dry_run=False, pred="ESM1b"):
+def load_unseen_context(cfg, dry_run=False, pred="ESM1b", depth="none"):
     """Benchmark and new proteins in one table, families coded as integers like load_context.
     Both predictors use the same variants: benchmark variants with a Brandes et al. ESM-1b score."""
     pdir = processed_dir(cfg)
@@ -76,6 +82,13 @@ def load_unseen_context(cfg, dry_run=False, pred="ESM1b"):
     assert not set(bp["protein_id"]) & set(up["protein_id"]), "protein ids overlap"
     proteins = pd.concat([bp, up[["protein_id", "sequence", "length"]].assign(msa_neff=np.nan, msa_neff_L=np.nan)],
                          ignore_index=True)
+    if depth == "u50":
+        # One depth for both sides: the number of UniRef50 hits takes the place of ProteinGym's
+        # sum of sequence weights, so log_neff and log_neff_L keep their formulas.
+        hits = pd.read_csv(ROOT / ex["ismb"]["alignments"]["output"], sep="\t").set_index("protein_id")["n_hits"]
+        assert proteins["protein_id"].isin(hits.index).all(), "proteins without a depth from the search"
+        proteins["msa_neff"] = proteins["protein_id"].map(hits).astype(float)
+        proteins["msa_neff_L"] = proteins["msa_neff"] / proteins["length"]
     bf = pd.read_parquet(pdir / "families.parquet")[["protein_id", ex["family_def"]]].rename(columns={ex["family_def"]: FAM_COL})
     bf[FAM_COL] = "B:" + bf[FAM_COL].astype(str)
     uf = up[["protein_id", "family"]].rename(columns={"family": FAM_COL})
@@ -103,7 +116,7 @@ def load_unseen_context(cfg, dry_run=False, pred="ESM1b"):
     in_len = np.setdiff1d(test, np.searchsorted(names, np.array(sorted(long_names & set(names)), dtype=object)))
     return SimpleNamespace(
         cfg=cfg, variants=variants, proteins=proteins, fam=fam, fam_col=FAM_COL, family_names=names,
-        families=np.sort(fam[FAM_COL].unique()), preds=[pred], emb=emb, bench=bench, test=test, strict=strict,
+        families=np.sort(fam[FAM_COL].unique()), preds=[pred], emb=emb, emb_alt=None, bench=bench, test=test, strict=strict,
         in_len=in_len,
         vfam=variants[FAM_COL].to_numpy(), label=variants["label"].to_numpy(),
         n_bench_dropped=n_bench - len(bv))
@@ -116,6 +129,8 @@ def main():
     ap.add_argument("--tag", default="unseen")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--predictor", choices=PREDICTORS, default="ESM1b")
+    ap.add_argument("--depth", choices=("none", "u50"), default="none",
+                    help="u50: post hoc run with the alignment depth of scripts/build_alignment_depth.py")
     args = ap.parse_args()
     cfg = load_config(args.config)
     ex = cfg["experiment"]
@@ -123,11 +138,18 @@ def main():
     ex["realistic"], ex["no_msa"] = True, True
     ex["drop_descriptors"] = ["log_n_variants", *MSA_COLS]
     ex["conditional"]["primary"] = [c for c in ex["conditional"]["primary"] if c not in MSA_COLS]
+    if args.depth == "u50":
+        # Post hoc: the descriptor configuration of the benchmark's main run (raw score only, no
+        # variant-count descriptor, alignment depth included), with the depth of the one search.
+        cfg = load_config(args.config)
+        ex = cfg["experiment"]
+        ex["realistic"], ex["drop_descriptors"] = True, ["log_n_variants"]
+    desc_cols = ["max_id_to_train", "emb_dist_to_train", "log_length"] + (list(MSA_COLS) if args.depth == "u50" else [])
     ex["review_only"] = False
     if args.dry_run:
         ex["alphas"], args.tag = [0.1], f"{args.tag}_dryrun"
     pred = args.predictor
-    ctx = load_unseen_context(cfg, args.dry_run, pred)
+    ctx = load_unseen_context(cfg, args.dry_run, pred, args.depth)
     seeds = [0] if args.dry_run else (args.seeds if args.seeds is not None else ex["seeds"])
     vfam, label = ctx.vfam, ctx.label
     t0 = time.time()
@@ -168,8 +190,8 @@ def main():
                        "n_cal_conf_fam": len(split.cal_conf), "n_test_fam": len(test), "n_test_fam_strict": len(ctx.strict),
                        "n_test_fam_in_len": len(ctx.in_len),
                        "n_train_var": tr_v, "n_test_var": te_v, "n_bench_var_dropped": ctx.n_bench_dropped,
-                       **{f"cal_mean_{c}": desc.loc[cal, c].mean() for c in ["max_id_to_train", "emb_dist_to_train", "log_length"]},
-                       **{f"test_mean_{c}": desc.loc[test, c].mean() for c in ["max_id_to_train", "emb_dist_to_train", "log_length"]},
+                       **{f"cal_mean_{c}": desc.loc[cal, c].mean() for c in desc_cols},
+                       **{f"test_mean_{c}": desc.loc[test, c].mean() for c in desc_cols},
                        **weight_diagnostics(split, ex)}]).to_csv(out / "splits.csv", index=False)
         tune_tab.assign(seed=seed).to_csv(out / "gate_tuning.csv", index=False)
         print(f"seed {seed} done ({time.time() - t0:.0f}s)" + (" [dry run: permuted labels, no metrics shown]" if args.dry_run else ""),

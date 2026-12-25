@@ -1,0 +1,91 @@
+{
+  "database": {
+    "name": "UniRef50",
+    "release": "2026_04",
+    "file": "data/raw/uniref50/uniref50.fasta.gz",
+    "sha256": "ddaae384703787f405e3ef8cad9723eb3ed2757617452cd0a71417c6b369288f",
+    "bytes": 9182717121
+  },
+  "mmseqs_version": "20-ae60e",
+  "search": {
+    "num_iterations": 3,
+    "sensitivity": 5.7,
+    "evalue": 0.001,
+    "e_profile": 0.001,
+    "min_query_cov": 0.5,
+    "cov_mode": 2,
+    "max_seqs": 20000
+  },
+  "machine": {
+    "split_memory_limit": "20G",
+    "threads": 12
+  },
+  "createdb_seconds": 107,
+  "database_sequences": 41243524,
+  "createindex_seconds": 8284,
+  "timing": {
+    "timing10": {
+      "n_proteins": 10,
+      "residues": 11353,
+      "seconds": 1412
+    },
+    "timing100": {
+      "n_proteins": 100,
+      "residues": 70237,
+      "seconds": 1465
+    }
+  },
+  "timing_estimate": {
+    "fixed_seconds": 1402,
+    "seconds_per_1000_residues": 0.9,
+    "benchmark_residues": 1790863,
+    "new_residues": 7655136,
+    "hours_benchmark_and_all_new": 2.8,
+    "hours_benchmark_only": 0.8
+  },
+  "full_search": {
+    "n_queries": 14750,
+    "n_benchmark": 2525,
+    "n_new": 12225,
+    "n_sample": null,
+    "seconds": 11446
+  },
+  "depth": {
+    "n_queries": 14750,
+    "at_max_seqs": 736,
+    "no_hit": 0,
+    "median_hits_benchmark": 991.0,
+    "median_hits_new": 729.0
+  },
+  "check_against_proteingym": {
+    "all": {
+      "n": 2525,
+      "spearman_neff": 0.6672,
+      "spearman_neff_L": 0.7564
+    },
+    "EVE": {
+      "n": 53,
+      "spearman_neff": 0.7075,
+      "spearman_neff_L": 0.7592
+    },
+    "Invitae": {
+      "n": 2377,
+      "spearman_neff": 0.6697,
+      "spearman_neff_L": 0.7583
+    },
+    "colabfold": {
+      "n": 56,
+      "spearman_neff": 0.6155,
+      "spearman_neff_L": 0.6576
+    },
+    "popEVE": {
+      "n": 39,
+      "spearman_neff": 0.7641,
+      "spearman_neff_L": 0.8498
+    }
+  },
+  "output": {
+    "file": "data/alignment_depth_uniref50.tsv",
+    "sha256": "6de5e54e76d804fbca1e467bb9094929b6a7a6d672f74d8c088e026b24f5e8f8"
+  }
+}
